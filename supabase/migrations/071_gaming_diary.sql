@@ -1,0 +1,12 @@
+begin;
+create table public.gaming_diary(id uuid primary key default gen_random_uuid(),user_id uuid not null default auth.uid() references auth.users on delete cascade,game_id uuid not null references public.games(id) on delete cascade,session_date date not null,minutes integer not null check(minutes between 1 and 1440),status text not null check(status in ('playing','completed','paused','abandoned')),notes text not null default '' check(char_length(notes)<=2000),is_public boolean not null default false,created_at timestamptz not null default now());
+create index on public.gaming_diary(user_id,session_date desc,id);
+alter table public.gaming_diary enable row level security;
+create policy diary_read on public.gaming_diary for select to authenticated using(user_id=auth.uid() or (is_public and not public.social_blocked(user_id) and public.player_privacy_allows(user_id,'activity') and exists(select 1 from public.profiles p where p.user_id=gaming_diary.user_id and p.is_public)));
+create policy diary_insert on public.gaming_diary for insert to authenticated with check(user_id=auth.uid());
+create policy diary_update on public.gaming_diary for update to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid());
+create policy diary_delete on public.gaming_diary for delete to authenticated using(user_id=auth.uid());
+revoke all on public.gaming_diary from anon,authenticated;
+grant select,delete,insert(game_id,session_date,minutes,status,notes,is_public),update(game_id,session_date,minutes,status,notes,is_public) on public.gaming_diary to authenticated;
+notify pgrst,'reload schema';
+commit;
