@@ -1,0 +1,14 @@
+begin;
+create table public.community_announcements(id uuid primary key default gen_random_uuid(),community_id uuid not null references public.gaming_communities on delete cascade,author_id uuid default auth.uid() references auth.users on delete set null,title text not null check(char_length(trim(title)) between 3 and 120),body text not null check(char_length(trim(body)) between 1 and 5000),priority text not null default 'normal' check(priority in ('normal','important','urgent')),pinned boolean not null default false,created_at timestamptz not null default now(),updated_at timestamptz not null default now());
+create index on public.community_announcements(community_id,pinned desc,created_at desc);
+alter table public.community_announcements enable row level security;
+create policy announcement_read on public.community_announcements for select to authenticated using(public.is_gaming_community_member(community_id));
+create policy announcement_insert on public.community_announcements for insert to authenticated with check(public.community_staff(community_id) and author_id=auth.uid());
+create policy announcement_update on public.community_announcements for update to authenticated using(public.community_staff(community_id)) with check(public.community_staff(community_id));
+create policy announcement_delete on public.community_announcements for delete to authenticated using(public.community_staff(community_id));
+revoke all on public.community_announcements from anon,authenticated;
+grant select,insert(community_id,title,body,priority,pinned),update(title,body,priority,pinned),delete on public.community_announcements to authenticated;
+create function public.touch_community_announcement() returns trigger language plpgsql set search_path='' as $$begin new.updated_at=now();return new;end;$$;
+create trigger announcement_updated before update on public.community_announcements for each row execute function public.touch_community_announcement();
+notify pgrst,'reload schema';
+commit;
