@@ -1,0 +1,14 @@
+begin;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('message-images','message-images',false,5242880,array['image/jpeg','image/png','image/webp']) on conflict(id) do nothing;
+alter table public.social_messages add column image_path text;
+alter table public.chat_group_messages add column image_path text;
+alter table public.social_messages add constraint dm_image_owner check(image_path is null or image_path ~ ('^'||sender_id::text||'/[0-9a-f-]+[.](jpg|png|webp)$'));
+alter table public.chat_group_messages add constraint group_image_owner check(image_path is null or image_path ~ ('^'||sender_id::text||'/[0-9a-f-]+[.](jpg|png|webp)$'));
+grant insert(image_path) on public.social_messages,public.chat_group_messages to authenticated;
+create index on public.social_messages(image_path) where image_path is not null;
+create index on public.chat_group_messages(image_path) where image_path is not null;
+create policy message_image_upload on storage.objects for insert to authenticated with check(bucket_id='message-images' and name ~ ('^'||auth.uid()::text||'/[0-9a-f-]+[.](jpg|png|webp)$'));
+create policy message_image_read on storage.objects for select to authenticated using(bucket_id='message-images' and (exists(select 1 from public.social_messages m where m.image_path=objects.name) or exists(select 1 from public.chat_group_messages m where m.image_path=objects.name)));
+create policy message_image_cleanup on storage.objects for delete to authenticated using(bucket_id='message-images' and (storage.foldername(name))[1]=auth.uid()::text and not exists(select 1 from public.social_messages m where m.image_path=objects.name) and not exists(select 1 from public.chat_group_messages m where m.image_path=objects.name));
+notify pgrst,'reload schema';
+commit;
