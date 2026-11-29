@@ -1,0 +1,20 @@
+begin;
+create table public.community_events(id uuid primary key default gen_random_uuid(),community_id uuid not null references public.gaming_communities on delete cascade,title text not null check(char_length(trim(title)) between 3 and 100),description text not null default '' check(char_length(description)<=2000),event_type text not null check(event_type in ('session','tournament','meetup','other')),starts_at timestamptz not null,ends_at timestamptz not null, cancelled boolean not null default false,check(ends_at>starts_at));
+create index on public.community_events(community_id,starts_at);
+create table public.community_event_rsvps(event_id uuid references public.community_events on delete cascade,user_id uuid default auth.uid() references auth.users on delete cascade,status text not null check(status in ('going','interested','not_going')),primary key(event_id,user_id));
+alter table public.community_events enable row level security;
+alter table public.community_event_rsvps enable row level security;
+create policy event_read on public.community_events for select to authenticated using(public.is_gaming_community_member(community_id));
+create policy event_manage on public.community_events for all to authenticated using(public.community_staff(community_id)) with check(public.community_staff(community_id));
+create policy rsvp_read on public.community_event_rsvps for select to authenticated using(user_id=auth.uid() and exists(select 1 from public.community_events e where e.id=event_id));
+create policy rsvp_write on public.community_event_rsvps for all to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid() and exists(select 1 from public.community_events e where e.id=event_id and not e.cancelled and e.ends_at>now() and public.community_rules_acknowledged(e.community_id)));
+revoke all on public.community_events,public.community_event_rsvps from anon,authenticated;
+grant select,insert(community_id,title,description,event_type,starts_at,ends_at),update(title,description,event_type,starts_at,ends_at,cancelled) on public.community_events to authenticated;
+grant select,insert(event_id,status),update(status),delete on public.community_event_rsvps to authenticated;
+create function public.community_event_counts(g uuid) returns table(event_id uuid,going bigint,interested bigint) language sql stable security definer set search_path='' as $$
+select e.id,count(*) filter(where r.status='going'),count(*) filter(where r.status='interested') from public.community_events e left join public.community_event_rsvps r on r.event_id=e.id and exists(select 1 from public.gaming_community_members m where m.community_id=g and m.user_id=r.user_id) and not public.social_blocked(r.user_id) where e.community_id=g and public.is_gaming_community_member(g) group by e.id;
+$$;
+revoke all on function public.community_event_counts(uuid) from public;
+grant execute on function public.community_event_counts(uuid) to authenticated;
+notify pgrst,'reload schema';
+commit;
