@@ -1,0 +1,14 @@
+begin;
+create table public.player_gaming_platforms(user_id uuid not null default auth.uid() references auth.users on delete cascade,platform text not null check(platform in ('steam','psn','xbox','nintendo','epic','ubisoft','ea','battlenet','riot','gog')),handle text not null check(char_length(trim(handle)) between 1 and 100),is_public boolean not null default false,verified_at timestamptz,primary key(user_id,platform));
+alter table public.player_gaming_platforms enable row level security;
+create policy platform_read on public.player_gaming_platforms for select using(user_id=auth.uid() or (is_public and not public.social_blocked(user_id) and public.player_privacy_allows(user_id,'links') and exists(select 1 from public.profiles p where p.user_id=player_gaming_platforms.user_id and p.is_public)));
+create policy platform_insert on public.player_gaming_platforms for insert to authenticated with check(user_id=auth.uid() and verified_at is null);
+create policy platform_update on public.player_gaming_platforms for update to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid());
+create policy platform_delete on public.player_gaming_platforms for delete to authenticated using(user_id=auth.uid());
+create function public.reset_platform_verification() returns trigger language plpgsql set search_path='' as $$begin if new.handle is distinct from old.handle then new.verified_at=null;end if;return new;end;$$;
+create trigger reset_platform_verification before update on public.player_gaming_platforms for each row execute function public.reset_platform_verification();
+revoke all on public.player_gaming_platforms from anon,authenticated;
+grant select on public.player_gaming_platforms to authenticated;
+grant insert(platform,handle,is_public),update(handle,is_public),delete on public.player_gaming_platforms to authenticated;
+notify pgrst,'reload schema';
+commit;
